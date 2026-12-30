@@ -3,6 +3,7 @@ var Url = require("url")
 var Crypto = require("crypto")
 var MobileId = require("../../lib/mobile_id")
 var MobileIdError = require("../../lib/mobile_id").MobileIdError
+var MobileIdSession = require("../../lib/mobile_id").MobileIdSession
 var Certificate = require("../../lib/certificate")
 var newCertificate = require("../fixtures").newCertificate
 var wait = require("../../lib/promise").wait
@@ -33,9 +34,9 @@ var MOBILE_ID_ERRORS = [
 describe("MobileId", function() {
 	require("../mitm")()
 
-	describe(".prototype.readCertificate", function() {
+	describe(".prototype.certificate", function() {
 		it("must resolve with a certificate", function*() {
-			var cert = mobileId.readCertificate(PHONE_NUMBER, ID_NUMBER)
+			var cert = mobileId.certificate(PHONE_NUMBER, ID_NUMBER)
 
 			var req = yield wait(this.mitm, "request")
 			req.method.must.equal("POST")
@@ -57,22 +58,20 @@ describe("MobileId", function() {
 			cert.serialNumber.must.eql(CERTIFICATE.serialNumber)
 		})
 
-		;["NOT_FOUND", "NOT_ACTIVE"].forEach(function(code) {
-			it(`must reject with MobileIdError given ${code} error`, function*() {
-				var cert = mobileId.readCertificate(PHONE_NUMBER, ID_NUMBER)
-				var req = yield wait(this.mitm, "request")
-				respond({result: code}, req)
+		it("must reject with MobileIdError given NOT_FOUND error", function*() {
+			var cert = mobileId.certificate(PHONE_NUMBER, ID_NUMBER)
+			var req = yield wait(this.mitm, "request")
+			respond({result: "NOT_FOUND"}, req)
 
-				var err
-				try { yield cert } catch (ex) { err = ex }
-				err.must.be.an.error(MobileIdError)
-				err.code.must.equal(code)
-				err.response.must.exist()
-			})
+			var err
+			try { yield cert } catch (ex) { err = ex }
+			err.must.be.an.error(MobileIdError)
+			err.code.must.equal("NOT_FOUND")
+			err.response.must.exist()
 		})
 
 		it("must reject with MobileIdError given 400 Bad Request", function*() {
-			var cert = mobileId.readCertificate(PHONE_NUMBER, "387061869")
+			var cert = mobileId.certificate(PHONE_NUMBER, "387061869")
 			var req = yield wait(this.mitm, "request")
 			req.res.statusCode = 400
 			respond({error: "nationalIdentityNumber must contain of 11 digits"}, req)
@@ -86,7 +85,7 @@ describe("MobileId", function() {
 		})
 
 		it("must reject with MobileIdError given 401 Unauthorized", function*() {
-			var cert = mobileId.readCertificate(PHONE_NUMBER, "387061869")
+			var cert = mobileId.certificate(PHONE_NUMBER, "387061869")
 			var req = yield wait(this.mitm, "request")
 			req.res.statusCode = 401
 			respond({error: "Failed to authorize user"}, req)
@@ -100,14 +99,14 @@ describe("MobileId", function() {
 		})
 	})
 
-	function mustHandleErrors(request, waitSession) {
+	function mustHandleErrors(request) {
 		describe("as a Mobile-Id method", function() {
 			it("must resolve with null if session still running", function*() {
 				var session = request()
 				var req = yield wait(this.mitm, "request")
 				respond({sessionID: SESSION_ID}, req)
 
-				var res = waitSession(session)
+				var res = mobileId.wait(yield session)
 				req = yield wait(this.mitm, "request")
 				respond({state: "RUNNING"}, req)
 				yield res.must.then.be.null()
@@ -147,7 +146,7 @@ describe("MobileId", function() {
 				var req = yield wait(this.mitm, "request")
 				respond({sessionID: SESSION_ID}, req)
 
-				var res = waitSession(session)
+				var res = mobileId.wait(yield session)
 				req = yield wait(this.mitm, "request")
 				req.res.statusCode = 400
 				respond({error: "Invalid format for sessionId='foo'"}, req)
@@ -166,7 +165,7 @@ describe("MobileId", function() {
 				var req = yield wait(this.mitm, "request")
 				respond({sessionID: SESSION_ID}, req)
 
-				var res = waitSession(session)
+				var res = mobileId.wait(yield session)
 				req = yield wait(this.mitm, "request")
 				req.res.statusCode = 401
 				respond({error: "Failed to authorize user"}, req)
@@ -179,6 +178,25 @@ describe("MobileId", function() {
 				err.response.must.exist()
 			})
 
+			it("must reject with MobileIdError given 404 Not Found to session",
+				function*() {
+				var session = request()
+				var req = yield wait(this.mitm, "request")
+				respond({sessionID: SESSION_ID}, req)
+
+				var res = mobileId.wait(yield session)
+				req = yield wait(this.mitm, "request")
+				req.res.statusCode = 404
+				respond({error: "Session does not exist"}, req)
+
+				var err
+				try { yield res } catch (ex) { err = ex }
+				err.must.be.an.error(MobileIdError)
+				err.code.must.equal("SESSION_NOT_FOUND")
+				err.message.must.equal("Session does not exist")
+				err.response.must.exist()
+			})
+
 			MOBILE_ID_ERRORS.forEach(function(code) {
 				it(`must reject with MobileIdError given ${code} error to session`,
 					function*() {
@@ -186,7 +204,7 @@ describe("MobileId", function() {
 					var req = yield wait(this.mitm, "request")
 					respond({sessionID: SESSION_ID}, req)
 
-					var res = waitSession(session)
+					var res = mobileId.wait(yield session)
 					req = yield wait(this.mitm, "request")
 					respond({state: "COMPLETE", result: code}, req)
 
@@ -207,7 +225,7 @@ describe("MobileId", function() {
 			PHONE_NUMBER,
 			ID_NUMBER,
 			Crypto.randomBytes(32)
-		), mobileId.waitForAuthentication.bind(mobileId))
+		))
 
 		it("must resolve with a session that resolves with an authentication",
 			function*() {
@@ -236,7 +254,7 @@ describe("MobileId", function() {
 
 			respond({sessionID: SESSION_ID}, req)
 
-			var res = mobileId.waitForAuthentication(yield session, 10)
+			var res = mobileId.wait(yield session, 10)
 
 			req = yield wait(this.mitm, "request")
 			req.method.must.equal("GET")
@@ -247,8 +265,8 @@ describe("MobileId", function() {
 			url.query.timeoutMs.must.equal("10000")
 
 			respond({
-				result: "OK",
 				state: "COMPLETE",
+				result: "OK",
 
 				cert: CERTIFICATE.toString("base64"),
 
@@ -271,7 +289,7 @@ describe("MobileId", function() {
 			PHONE_NUMBER,
 			ID_NUMBER,
 			Crypto.randomBytes(32)
-		), mobileId.waitForSignature.bind(mobileId))
+		))
 
 		it("must resolve with a session that resolves with a signature",
 			function*() {
@@ -296,8 +314,8 @@ describe("MobileId", function() {
 
 			respond({sessionID: SESSION_ID}, req)
 
-			var signature = mobileId.waitForSignature(yield session, 10)
-			
+			var signature = mobileId.wait(yield session, 10)
+
 			req = yield wait(this.mitm, "request")
 			req.method.must.equal("GET")
 			req.headers.host.must.equal("example.com")
@@ -307,8 +325,8 @@ describe("MobileId", function() {
 			url.query.timeoutMs.must.equal("10000")
 
 			respond({
-				result: "OK",
 				state: "COMPLETE",
+				result: "OK",
 
 				signature: {
 					algorithm: "sha256WithRSAEncryption",
@@ -320,12 +338,34 @@ describe("MobileId", function() {
 		})
 	})
 
-	describe(".confirmation", function() {
-		it("must calculate confirmation from hash", function() {
-			MobileId.confirmation(Buffer.from(
+	describe(".verification", function() {
+		it("must calculate verification code from hash", function() {
+			MobileId.verification(Buffer.from(
 				"78225701eab0c124a4909e28a7e3323f48c9e0de828f690763bcc57ac06de0e1",
 				"hex"
 			)).must.equal(3937)
+		})
+	})
+
+	describe("MobileIdSession", function() {
+		describe(".prototype.toJSON", function() {
+			;["auth", "sign"].forEach(function(type) {
+				it("must serialize a " + type + " session", function() {
+					new MobileIdSession(type, SESSION_ID).toJSON().must.eql({
+						type: type,
+						id: SESSION_ID
+					})
+				})
+			})
+		})
+
+		describe(".parse", function() {
+			;["auth", "sign"].forEach(function(type) {
+				it("must parse a " + type + " session back", function() {
+					var session = new MobileIdSession(type, SESSION_ID)
+					MobileIdSession.parse(session.toJSON()).must.eql(session)
+				})
+			})
 		})
 	})
 

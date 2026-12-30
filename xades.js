@@ -1,3 +1,4 @@
+var _ = require("./lib/underscore")
 var XadesXml = require("./lib/xades_xml")
 var Crypto = require("./lib/crypto")
 var Certificate = require("./lib/certificate")
@@ -217,7 +218,7 @@ Xades.prototype.obj = null
 Xades.prototype.certificate = null
 Xades.prototype.signableHashAlgorithm = "sha256"
 
-Xades.prototype.__defineGetter__("signable", function() {
+_.defineGetter(Xades.prototype, "signable", function() {
 	return XadesXml.canonicalize(this.obj, [
 		"asic$XAdESSignatures",
 		"ds$Signature",
@@ -225,11 +226,11 @@ Xades.prototype.__defineGetter__("signable", function() {
 	])
 })
 
-Xades.prototype.__defineGetter__("signableHash", function() {
+_.defineGetter(Xades.prototype, "signableHash", function() {
 	return sha256(this.signable)
 })
 
-Xades.prototype.__defineGetter__("signature", function() {
+_.defineGetter(Xades.prototype, "signature", function() {
 	return Buffer.from(
 		this.obj.asic$XAdESSignatures.ds$Signature.ds$SignatureValue.$,
 		"base64"
@@ -241,9 +242,9 @@ Xades.prototype.setSignature = function(signature) {
 	this.obj.asic$XAdESSignatures.ds$Signature.ds$SignatureValue.$ = basedSig
 }
 
-// The <ds:SignatureVale> element is hashed for time stamping as per XAdES
+// The <ds:SignatureValue> element is hashed for time stamping as per XAdES
 // v1.4.1 Specification.
-Xades.prototype.__defineGetter__("signatureElement", function() {
+_.defineGetter(Xades.prototype, "signatureElement", function() {
 	return XadesXml.canonicalize(this.obj, [
 		"asic$XAdESSignatures",
 		"ds$Signature",
@@ -287,6 +288,13 @@ Xades.prototype.setTimestamp = function(stamp) {
 	props = props.xades$UnsignedSignatureProperties
 
 	props.xades$SignatureTimeStamp = {
+		// The DSS validator
+		// (https://ec.europa.eu/digital-building-blocks/DSS/webapp-demo/validation)
+		// fails to validate timestamps if the canonicalization method is unset.
+		// Unsure at the moment what the spec says. It'd make sense if they used
+		// the c14n method listed in the <ds:SignedInfo> element...
+		ds$CanonicalizationMethod: {Algorithm: C14N_URL},
+
 		xades$EncapsulatedTimeStamp: {
 			$: serializeTimestamp(stamp).toString("base64")
 		}

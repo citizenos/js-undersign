@@ -1,7 +1,6 @@
 {
 	"name": "undersign",
-	"version": "0.0.0",
-	"private": true,
+	"version": "0.1.337",
 	"description": "Create eIDAS compatible XAdES digital signatures with certificate OCSP responses and timestamps. Works with the Estonian Id-card and Mobile-Id to create BDOCs, but isn't limited to Estonia.",
 
 	"keywords": [
@@ -64,7 +63,7 @@
 		"lodash.flowright": "^3",
 		"lodash.indexby": "^3",
 		"asn1.js": "^5",
-		"asn1.js-rfc2560": "^5",
+		"asn1.js-rfc2560": "^5.0.1",
 		"asn1.js-rfc5280": "^3",
 		"bn.js": "^4.11"
 	},

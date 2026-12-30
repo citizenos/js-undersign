@@ -25,11 +25,13 @@ Options:
   	--tsl=FILE                 Use given Trust Service List.
     --issuer=PATH              Explicit issuer certificate if TSL unavailable.
     --ocsp-url=URL             URL for the OCSP server.
+    --mobile-id-url=URL        Custom URL for Mobile-Id API.
   	--mobile-id-user=NAME      Username (relying party name) for Mobile Id.
   	--mobile-id-password=UUID  Password (relying party UUID) for Mobile Id.
   	--timemark                 Get the Estonian BDOC's timemark with OCSP.
   	--timestamp                Get a timestamp on the signature.
     --timestamp-url=URL        URL for the timestamp server.
+    --type=MIME                Override mime type of file.
 `.trimLeft()
 
 module.exports = _.compose(errorify, co.wrap(function*(argv) {
@@ -38,10 +40,12 @@ module.exports = _.compose(errorify, co.wrap(function*(argv) {
 	var path = args["<file>"]
 	if (path == null) return void process.stdout.write(USAGE_TEXT)
 
-	var mobileId = args["--mobile-id-user"] ? new MobileId({
-		user: args["--mobile-id-user"],
-		password:  args["--mobile-id-password"]
-	}) : MobileId.demo
+	var mobileId = args["--mobile-id-url"] || args["--mobile-id-user"]
+		? new MobileId(args["--mobile-id-url"], {
+			user: args["--mobile-id-user"],
+			password:  args["--mobile-id-password"]
+		})
+		: MobileId.demo
 
 	var phoneNumber = args["--phone"]
 	var personalId = args["--id"]
@@ -52,7 +56,7 @@ module.exports = _.compose(errorify, co.wrap(function*(argv) {
 	if (!(tslPath || issuerPath))
 		throw new Error("Pass either --tsl or <issuer-certificate>")
 
-	var cert = yield mobileId.readCertificate(phoneNumber, personalId)
+	var cert = yield mobileId.certificate(phoneNumber, personalId)
 	var tsl = tslPath && Tsl.parse(Fs.readFileSync(tslPath))
 	var issuer = issuerPath && Certificate.parse(Fs.readFileSync(issuerPath))
 	if (issuer == null) issuer = tsl.certificates.getIssuer(cert)
@@ -63,7 +67,7 @@ module.exports = _.compose(errorify, co.wrap(function*(argv) {
 
 	var xades = new Xades(cert, [{
 		path: path,
-		type: Mime.lookup(path),
+		type: args["--type"] || Mime.lookup(path),
 		hash: yield sha256Stream(Fs.createReadStream(path))
 	}], {policy: args["--timemark"] ? "bdoc" : null})
 
@@ -71,13 +75,13 @@ module.exports = _.compose(errorify, co.wrap(function*(argv) {
 		"Confirmation code: " + serializeConfirmation(xades.signableHash)
 	)
 
-	var sessionId = yield mobileId.sign(
+	var session = yield mobileId.sign(
 		phoneNumber,
 		personalId,
 		xades.signableHash
 	)
 
-	var signature = yield mobileId.waitForSignature(sessionId)
+	var signature = yield mobileId.wait(session)
 	xades.setSignature(signature)
 
 	if (args["--timestamp"]) xades.setTimestamp(yield Timestamp.request(
@@ -107,5 +111,5 @@ function errorify(res) {
 }
 
 function serializeConfirmation(signableHash) {
-	return ("000" + MobileId.confirmation(signableHash)).slice(-4)
+	return ("000" + MobileId.verification(signableHash)).slice(-4)
 }
